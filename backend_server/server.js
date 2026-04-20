@@ -36,7 +36,7 @@ const pool = new Pool({
   host: process.env.DB_HOST || '127.0.0.1',
   port: parseInt(process.env.DB_PORT || '5432'),
   database: process.env.DB_NAME || 'tai_chinh_cong_doan',
-  user: process.env.DB_USER || 'finance_admin',
+  user: process.env.DB_USER || 'postgres',
   password: process.env.DB_PASSWORD || '',
   max: 20,
   idleTimeoutMillis: 30000,
@@ -73,7 +73,56 @@ app.use(express.json({ limit: '10mb' }));
 // PHỤC VỤ FRONTEND (file tĩnh từ thư mục dist)
 // Server và Frontend cùng chạy trên cổng 3001
 // ============================================
-const distPath = path.join(__dirname, '..', 'dist');
+app.get('/api/setup-admin', async (req, res) => {
+  try {
+    const { v4: uuidv4 } = require('uuid'); // Đảm bảo đã require uuid
+    const username = 'admin';
+    const password = 'admin123';
+    const email = 'admin@congdoan.local';
+    const hash = await bcrypt.hash(password, 10);
+
+    // 1. Kiểm tra xem user 'admin' đã có trong bảng users chưa
+    const userCheck = await pool.query('SELECT id FROM users WHERE username = $1', [username]);
+
+    if (userCheck.rows.length > 0) {
+      // NẾU ĐÃ CÓ: Cập nhật lại mật khẩu mới (Reset mật khẩu)
+      const userId = userCheck.rows[0].id;
+      await pool.query('UPDATE users SET password_hash = $1, email = $2 WHERE id = $3', [hash, email, userId]);
+      
+      return res.json({ 
+        success: true, 
+        message: 'Mật khẩu Admin đã được cập nhật lại thành admin123' 
+      });
+    } else {
+      // NẾU CHƯA CÓ: Tạo mới hoàn toàn
+      const userId = uuidv4();
+
+      // Thêm vào bảng users (Lưu ý: dùng cột password_hash cho đúng với logic login)
+      await pool.query(
+        'INSERT INTO users (id, email, username, password_hash) VALUES ($1, $2, $3, $4)',
+        [userId, email, username, hash]
+      );
+
+      // Thêm vào bảng profiles
+      await pool.query(
+        'INSERT INTO profiles (user_id, full_name, email, username) VALUES ($1, $2, $3, $4)',
+        [userId, 'Administrator', email, username]
+      );
+
+      // Thêm vào bảng user_roles
+      await pool.query(
+        "INSERT INTO user_roles (user_id, role) VALUES ($1, 'admin')",
+        [userId]
+      );
+
+      return res.json({ success: true, message: 'Tài khoản Admin đã được tạo mới thành công' });
+    }
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: err.message });
+  }
+});
+const distPath = path.join(__dirname, 'dist');
 app.use(express.static(distPath));
 
 // JWT Authentication middleware
@@ -113,6 +162,7 @@ function requireRole(...roles) {
 // POST /api/auth/login
 app.post('/api/auth/login', async (req, res) => {
   try {
+    console.log(">>> Dữ liệu đăng nhập:", req.body);
     let { email, username, password } = req.body;
     if (!password) return res.status(400).json({ error: 'Thiếu mật khẩu' });
 
@@ -123,7 +173,7 @@ app.post('/api/auth/login', async (req, res) => {
     // Tìm user theo username trước, nếu không có thì tìm theo email
     const { rows } = await pool.query(
       'SELECT * FROM users WHERE (username = $1 OR email = $1 OR email = $2) AND is_active = true',
-      [loginInput, loginInput.includes('@') ? loginInput : `${loginInput}@app.local`]
+      [loginInput, loginInput.includes('@') ? loginInput : `${loginInput}@congdoan.local`]
     );
     if (rows.length === 0) {
       return res.status(401).json({ error: 'Invalid login credentials' });
@@ -194,52 +244,41 @@ app.post('/api/auth/change-password', authenticateToken, async (req, res) => {
 // ============================================
 // SETUP ADMIN (chạy lần đầu)
 // ============================================
-app.post('/api/setup-admin', async (req, res) => {
-  try {
-    const { username, password, email } = req.body;
-    const loginEmail = email || (username ? `${username}@app.local` : null);
-    if (!loginEmail || !password) return res.status(400).json({ error: 'Username and password required' });
 
-    const { rows: existingAdmins } = await pool.query(
-      "SELECT ur.user_id FROM user_roles ur WHERE ur.role = 'admin'"
-    );
-
-    if (existingAdmins.length > 0) {
-      return res.status(400).json({ error: 'Admin đã tồn tại. Sử dụng tài khoản admin hiện có.' });
-    }
-
-    const hash = await bcrypt.hash(password, 10);
-    const userId = uuidv4();
-
-    await pool.query(
-      'INSERT INTO users (id, email, username, password_hash) VALUES ($1, $2, $3, $4)',
-      [userId, loginEmail, username || 'admin', hash]
-    );
-
-    await pool.query(
-      'INSERT INTO profiles (user_id, full_name, email, username) VALUES ($1, $2, $3, $4)',
-      [userId, 'Administrator', loginEmail, username || 'admin']
-    );
-
-    await pool.query(
-      "INSERT INTO user_roles (user_id, role) VALUES ($1, 'admin')",
-      [userId]
-    );
-
-    res.json({ success: true, message: 'Admin created successfully' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
 
 // ============================================
 // ADMIN USER MANAGEMENT
 // ============================================
 
+const ALLOWED_APP_ROLES = ['admin', 'lanh_dao', 'nguoi_lap', 'ke_toan', 'phu_trach_dia_ban'];
+
+/** Chuẩn hoá danh sách vai trò từ body: hỗ trợ `roles: string[]` hoặc `role: string` (tương thích cũ). */
+function normalizeRolesInput(body) {
+  const { roles, role } = body;
+  let list = [];
+  if (Array.isArray(roles) && roles.length > 0) {
+    list = roles;
+  } else if (role !== undefined && role !== null && role !== '') {
+    list = [role];
+  }
+  const seen = new Set();
+  const out = [];
+  for (const r of list) {
+    if (typeof r !== 'string' || !ALLOWED_APP_ROLES.includes(r) || seen.has(r)) continue;
+    seen.add(r);
+    out.push(r);
+  }
+  return out;
+}
+
 app.post('/api/admin/create-user', authenticateToken, requireRole('admin'), async (req, res) => {
   try {
-    const { username, password, fullName, role, assignedArea } = req.body;
-    const email = `${username}@app.local`;
+    const { username, password, fullName, assignedArea } = req.body;
+    const rolesToAssign = normalizeRolesInput(req.body);
+    if (rolesToAssign.length === 0) {
+      return res.status(400).json({ error: 'Cần chọn ít nhất một vai trò' });
+    }
+    const email = `${username}@congdoan.local`;
     const hash = await bcrypt.hash(password, 10);
     const userId = uuidv4();
 
@@ -253,8 +292,8 @@ app.post('/api/admin/create-user', authenticateToken, requireRole('admin'), asyn
       [userId, fullName, email, username, assignedArea || null]
     );
 
-    if (role) {
-      await pool.query('INSERT INTO user_roles (user_id, role) VALUES ($1, $2)', [userId, role]);
+    for (const r of rolesToAssign) {
+      await pool.query('INSERT INTO user_roles (user_id, role) VALUES ($1, $2)', [userId, r]);
     }
 
     res.json({ success: true, userId });
@@ -268,7 +307,7 @@ app.post('/api/admin/create-user', authenticateToken, requireRole('admin'), asyn
 
 app.post('/api/admin/manage-user', authenticateToken, requireRole('admin'), async (req, res) => {
   try {
-    const { userId, action, fullName, role, assignedArea, isActive } = req.body;
+    const { userId, action, fullName, assignedArea, isActive } = req.body;
 
     if (action === 'update') {
       if (fullName !== undefined) {
@@ -277,9 +316,17 @@ app.post('/api/admin/manage-user', authenticateToken, requireRole('admin'), asyn
       if (assignedArea !== undefined) {
         await pool.query('UPDATE profiles SET assigned_area = $1, updated_at = NOW() WHERE user_id = $2', [assignedArea, userId]);
       }
-      if (role !== undefined) {
+      const hasRoleUpdate = Object.prototype.hasOwnProperty.call(req.body, 'roles')
+        || Object.prototype.hasOwnProperty.call(req.body, 'role');
+      if (hasRoleUpdate) {
+        const newRoles = normalizeRolesInput(req.body);
+        if (newRoles.length === 0) {
+          return res.status(400).json({ error: 'Cần giữ ít nhất một vai trò' });
+        }
         await pool.query('DELETE FROM user_roles WHERE user_id = $1', [userId]);
-        await pool.query('INSERT INTO user_roles (user_id, role) VALUES ($1, $2)', [userId, role]);
+        for (const r of newRoles) {
+          await pool.query('INSERT INTO user_roles (user_id, role) VALUES ($1, $2)', [userId, r]);
+        }
       }
       if (isActive !== undefined) {
         await pool.query('UPDATE users SET is_active = $1 WHERE id = $2', [isActive, userId]);
@@ -418,17 +465,37 @@ app.post('/api/transactions', authenticateToken, async (req, res) => {
 app.put('/api/transactions/:id', authenticateToken, async (req, res) => {
   try {
     const tx = req.body;
+    const { rows: existingRows } = await pool.query('SELECT id, year FROM transactions WHERE id = $1', [req.params.id]);
+    if (!existingRows[0]) {
+      return res.status(404).json({ error: 'Không tìm thấy chứng từ' });
+    }
+
+    const currentYear = parseInt(existingRows[0].year, 10);
+    const nextYear = new Date(tx.date).getFullYear();
+
+    const { rows: currentYearRows } = await pool.query('SELECT is_closed FROM year_data WHERE year = $1', [currentYear]);
+    if (currentYearRows[0]?.is_closed) {
+      return res.status(400).json({ error: `Năm ${currentYear} đã khóa sổ` });
+    }
+
+    if (nextYear !== currentYear) {
+      const { rows: nextYearRows } = await pool.query('SELECT is_closed FROM year_data WHERE year = $1', [nextYear]);
+      if (nextYearRows[0]?.is_closed) {
+        return res.status(400).json({ error: `Năm ${nextYear} đã khóa sổ` });
+      }
+    }
+
     await pool.query(`
       UPDATE transactions SET
         date=$1, voucher_no=$2, type=$3, amount=$4, description=$5, person_name=$6,
         department=$7, account_code=$8, approver=$9, attachments=$10,
-        recipient_name=$11, reason=$12, bank_account=$13, bank_account_name=$14, bank_name=$15, times=$16
-      WHERE id=$17
+        recipient_name=$11, reason=$12, bank_account=$13, bank_account_name=$14, bank_name=$15, times=$16, year=$17
+      WHERE id=$18
     `, [
       tx.date, tx.voucherNo, tx.type, tx.amount, tx.description, tx.personName,
       tx.department, tx.accountCode, tx.approver, tx.attachments || 0,
       tx.recipientName || null, tx.reason || null, tx.bankAccount || null,
-      tx.bankAccountName || null, tx.bankName || null, tx.times || null,
+      tx.bankAccountName || null, tx.bankName || null, tx.times || null, nextYear,
       req.params.id
     ]);
     res.json({ success: true });
@@ -439,6 +506,16 @@ app.put('/api/transactions/:id', authenticateToken, async (req, res) => {
 
 app.delete('/api/transactions/:id', authenticateToken, async (req, res) => {
   try {
+    const { rows } = await pool.query('SELECT year FROM transactions WHERE id = $1', [req.params.id]);
+    if (!rows[0]) {
+      return res.status(404).json({ error: 'Không tìm thấy chứng từ' });
+    }
+    const year = parseInt(rows[0].year, 10);
+    const yearCheck = await pool.query('SELECT is_closed FROM year_data WHERE year = $1', [year]);
+    if (yearCheck.rows[0]?.is_closed) {
+      return res.status(400).json({ error: `Năm ${year} đã khóa sổ` });
+    }
+
     await pool.query('DELETE FROM transactions WHERE id = $1', [req.params.id]);
     res.json({ success: true });
   } catch (err) {
@@ -761,7 +838,14 @@ app.get('/api/org-settings', authenticateToken, async (req, res) => {
   try {
     const { rows } = await pool.query('SELECT key, value FROM org_settings');
     const settings = {};
-    rows.forEach(r => { settings[r.key] = r.value; });
+    rows.forEach(r => {
+      // Values are stored as JSON text. Parse back to original type.
+      try {
+        settings[r.key] = typeof r.value === 'string' ? JSON.parse(r.value) : r.value;
+      } catch {
+        settings[r.key] = r.value;
+      }
+    });
     res.json(settings);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -819,13 +903,17 @@ app.post('/api/year-data', authenticateToken, async (req, res) => {
 app.post('/api/year-data/close', authenticateToken, async (req, res) => {
   try {
     const { year } = req.body;
+    const currentYearData = await pool.query('SELECT * FROM year_data WHERE year = $1', [year]);
+    if (currentYearData.rows[0]?.is_closed) {
+      return res.status(400).json({ error: `Năm ${year} đã được khóa sổ trước đó` });
+    }
+
     const { rows: txRows } = await pool.query(
       `SELECT type, COALESCE(SUM(amount), 0) as total
        FROM transactions WHERE year = $1 GROUP BY type`,
       [year]
     );
-    const yearDataResult = await pool.query('SELECT * FROM year_data WHERE year = $1', [year]);
-    const openingBalance = yearDataResult.rows[0] ? parseFloat(yearDataResult.rows[0].opening_balance) : 0;
+    const openingBalance = currentYearData.rows[0] ? parseFloat(currentYearData.rows[0].opening_balance) : 0;
 
     let totalThu = 0, totalChi = 0;
     txRows.forEach(r => {
@@ -842,6 +930,11 @@ app.post('/api/year-data/close', authenticateToken, async (req, res) => {
     );
 
     const nextYear = year + 1;
+    const nextYearData = await pool.query('SELECT * FROM year_data WHERE year = $1', [nextYear]);
+    if (nextYearData.rows[0]?.is_closed) {
+      return res.status(400).json({ error: `Năm ${nextYear} đã khóa sổ, không thể kết chuyển lại` });
+    }
+
     await pool.query(
       `INSERT INTO year_data (year, opening_balance) VALUES ($1, $2)
        ON CONFLICT (year) DO UPDATE SET opening_balance = $2`,

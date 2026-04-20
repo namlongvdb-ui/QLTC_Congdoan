@@ -1,15 +1,15 @@
 import { useState, useEffect } from 'react';
 import { voucherSignaturesApi, profilesApi, rolesApi, digitalSignaturesApi } from '@/lib/api-client';
 import { useAuth } from '@/hooks/useAuth';
-import { signData, hashData, verifySignature, getPrivateKey, getServerPrivateKey } from '@/lib/crypto-utils';
+import { verifySignature } from '@/lib/crypto-utils';
 import { Transaction } from '@/types/finance';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { toast } from 'sonner';
 import { ShieldCheck, ShieldAlert, PenTool, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
+import { signVoucherWith3StepNotify } from '@/lib/signing-flow';
 
 interface SignatureInfo {
   signer_id: string;
@@ -101,7 +101,7 @@ export function VoucherSignatureStatus({ transaction, voucherType }: VoucherSign
 }
 
 export function SignVoucherButton({ transaction, voucherType, onSigned }: VoucherSignatureProps & { onSigned?: () => void }) {
-  const { user, hasRole } = useAuth();
+  const { user, profile, hasRole } = useAuth();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [signing, setSigning] = useState(false);
   const [alreadySigned, setAlreadySigned] = useState(false);
@@ -129,46 +129,20 @@ export function SignVoucherButton({ transaction, voucherType, onSigned }: Vouche
     if (!user) return;
     setSigning(true);
 
-    try {
-      let privateKey = getPrivateKey(user.id);
-      if (!privateKey) {
-        if (!signPassword) {
-          toast.error('Vui lòng nhập mật khẩu ký số');
-          setSigning(false);
-          return;
-        }
-        privateKey = await getServerPrivateKey(user.id, signPassword);
-      }
-      if (!privateKey) {
-        toast.error('Không thể giải mã khóa bí mật. Kiểm tra lại mật khẩu ký.');
-        setSigning(false);
-        return;
-      }
+    const signerName = profile?.full_name || 'Người ký';
+    const res = await signVoucherWith3StepNotify({
+      voucherId: transaction.voucherNo,
+      voucherType,
+      voucherData: transaction as any,
+      signerId: user.id,
+      signerName,
+      signPassword,
+      creatorId: transaction.createdBy,
+    });
 
-      const dataString = buildVoucherDataString(transaction);
-      const dataHash = await hashData(dataString);
-      const signature = await signData(privateKey, dataString);
-
-      const { error } = await voucherSignaturesApi.create({
-        voucherId: transaction.voucherNo,
-        voucherType,
-        signature,
-        dataHash,
-      });
-
-      if (error) {
-        if (error.code === '23505') {
-          toast.info('Bạn đã ký phiếu này rồi');
-        } else {
-          throw new Error(error.message);
-        }
-      } else {
-        toast.success(`Đã ký duyệt phiếu ${transaction.voucherNo}`);
-        setAlreadySigned(true);
-        onSigned?.();
-      }
-    } catch (err: any) {
-      toast.error(`Lỗi ký: ${err.message}`);
+    if (res.ok) {
+      setAlreadySigned(true);
+      onSigned?.();
     }
     setSigning(false);
     setDialogOpen(false);

@@ -12,7 +12,7 @@ import { toast } from 'sonner';
 import { PrintVisitVoucher } from './PrintVisitVoucher';
 import { TransactionList } from './TransactionList';
 import { useAuth } from '@/hooks/useAuth';
-import { submitVoucherForSigning, notifySigners, getVoucherLabel } from '@/lib/notification-utils';
+import { submitVoucherForSigningWithNotify } from '@/lib/signing-flow';
 import { useOrgSettings, useTransactions } from '@/hooks/useFinanceData';
 
 interface VisitVoucherFormProps {
@@ -103,8 +103,18 @@ export function VisitVoucherForm({ onSaved, refreshKey }: VisitVoucherFormProps)
       };
       await addTransaction(txData as any);
       if (user) {
-        submitVoucherForSigning(form.voucherNo, 'tham-hoi', txData, user.id);
-        notifySigners(form.voucherNo, 'tham-hoi', getVoucherLabel('tham-hoi'), profile?.full_name || 'Kế toán', form.unionGroupName);
+        try {
+          await submitVoucherForSigningWithNotify({
+            voucherId: form.voucherNo,
+            voucherType: 'tham-hoi',
+            voucherData: txData,
+            createdBy: user.id,
+            creatorName: profile?.full_name || 'Người lập',
+            areaName: form.unionGroupName,
+          });
+        } catch {
+          // Helper already toasts error; avoid duplicate toasts here.
+        }
       }
       toast.success(`Phiếu thăm hỏi ${form.voucherNo} đã được lưu`);
     }

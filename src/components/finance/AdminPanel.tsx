@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -44,6 +43,49 @@ const ROLE_COLORS: Record<AppRole, string> = {
   phu_trach_dia_ban: 'bg-teal-100 text-teal-800',
 };
 
+/** Thứ tự hiển thị khi chọn nhiều vai trò */
+const ROLE_CHECK_ORDER: AppRole[] = ['nguoi_lap', 'ke_toan', 'phu_trach_dia_ban', 'lanh_dao', 'admin'];
+
+function RoleSelector({
+  value,
+  onChange,
+  idPrefix,
+}: {
+  value: AppRole[];
+  onChange: (v: AppRole[]) => void;
+  idPrefix: string;
+}) {
+  const { toast } = useToast();
+  const toggle = (r: AppRole) => {
+    if (value.includes(r)) {
+      if (value.length <= 1) {
+        toast({
+          title: 'Cần ít nhất một vai trò',
+          description: 'Không thể bỏ hết vai trò.',
+          variant: 'destructive',
+        });
+        return;
+      }
+      onChange(value.filter(x => x !== r));
+    } else {
+      onChange([...value, r]);
+    }
+  };
+  return (
+    <div className="space-y-2 max-h-56 overflow-y-auto border rounded-md p-3">
+      <Label className="text-sm font-medium">Vai trò (có thể chọn nhiều)</Label>
+      {ROLE_CHECK_ORDER.map(r => (
+        <div key={r} className="flex items-center space-x-2">
+          <Checkbox id={`${idPrefix}-${r}`} checked={value.includes(r)} onCheckedChange={() => toggle(r)} />
+          <label htmlFor={`${idPrefix}-${r}`} className="text-sm cursor-pointer leading-none">
+            {ROLE_LABELS[r]}
+          </label>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function AdminPanel() {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -57,14 +99,15 @@ export function AdminPanel() {
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newFullName, setNewFullName] = useState('');
-  const [newRole, setNewRole] = useState<AppRole>('nguoi_lap');
+  const [newRoles, setNewRoles] = useState<AppRole[]>(['nguoi_lap']);
   const [creating, setCreating] = useState(false);
   const [newAssignedAreas, setNewAssignedAreas] = useState<string[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<{ user_id: string; full_name: string } | null>(null);
   const [managing, setManaging] = useState(false);
   const [roleDialogOpen, setRoleDialogOpen] = useState(false);
-  const [roleTarget, setRoleTarget] = useState<{ user_id: string; full_name: string; currentRole: AppRole } | null>(null);
-  const [selectedRole, setSelectedRole] = useState<AppRole>('nguoi_lap');
+  const [roleTarget, setRoleTarget] = useState<{ user_id: string; full_name: string } | null>(null);
+  const [selectedRoles, setSelectedRoles] = useState<AppRole[]>(['nguoi_lap']);
+  const [selectedRoleAreas, setSelectedRoleAreas] = useState<string[]>([]);
   const [changingRole, setChangingRole] = useState(false);
   const [signatureDialogOpen, setSignatureDialogOpen] = useState(false);
   const [signatureTarget, setSignatureTarget] = useState<{ user_id: string; full_name: string } | null>(null);
@@ -117,8 +160,8 @@ export function AdminPanel() {
   const orgSettings = getOrgSettings();
 
   const handleCreateUser = async () => {
-    if (!newUsername || !newPassword || !newFullName || !newRole) return;
-    if (newRole === 'phu_trach_dia_ban' && newAssignedAreas.length === 0) {
+    if (!newUsername || !newPassword || !newFullName || newRoles.length === 0) return;
+    if (newRoles.includes('phu_trach_dia_ban') && newAssignedAreas.length === 0) {
       toast({ title: 'Lỗi', description: 'Vui lòng chọn ít nhất một địa bàn phụ trách', variant: 'destructive' });
       return;
     }
@@ -129,8 +172,8 @@ export function AdminPanel() {
         username: newUsername,
         password: newPassword,
         fullName: newFullName,
-        role: newRole,
-        assignedArea: newRole === 'phu_trach_dia_ban' ? newAssignedAreas.join(',') : undefined,
+        roles: newRoles,
+        assignedArea: newRoles.includes('phu_trach_dia_ban') ? newAssignedAreas.join(',') : undefined,
       });
 
       if (error) throw new Error(error.message);
@@ -140,7 +183,7 @@ export function AdminPanel() {
       setNewUsername('');
       setNewPassword('');
       setNewFullName('');
-      setNewRole('nguoi_lap');
+      setNewRoles(['nguoi_lap']);
       setNewAssignedAreas([]);
       fetchUsers();
     } catch (err: any) {
@@ -185,16 +228,28 @@ export function AdminPanel() {
   };
 
   const handleChangeRole = async () => {
-    if (!roleTarget || !selectedRole) return;
+    if (!roleTarget || selectedRoles.length === 0) return;
+    if (selectedRoles.includes('phu_trach_dia_ban')) {
+      if (selectedRoleAreas.length === 0) {
+        toast({
+          title: 'Thiếu địa bàn',
+          description: 'Vui lòng chọn ít nhất một địa bàn khi gán vai trò Phụ trách địa bàn.',
+          variant: 'destructive',
+        });
+        return;
+      }
+    }
     setChangingRole(true);
     try {
       const { error } = await adminApi.manageUser({
         userId: roleTarget.user_id,
         action: 'update',
-        role: selectedRole,
+        roles: selectedRoles,
+        assignedArea: selectedRoles.includes('phu_trach_dia_ban') ? selectedRoleAreas.join(',') : undefined,
       });
       if (error) throw new Error(error.message);
-      toast({ title: 'Thành công', description: `Đã đổi vai trò của ${roleTarget.full_name} thành ${ROLE_LABELS[selectedRole]}` });
+      const labels = selectedRoles.map(r => ROLE_LABELS[r]).join(', ');
+      toast({ title: 'Thành công', description: `Đã cập nhật vai trò cho ${roleTarget.full_name}: ${labels}` });
       setRoleDialogOpen(false);
       setRoleTarget(null);
       fetchUsers();
@@ -299,22 +354,8 @@ export function AdminPanel() {
                 <Label>Mật khẩu</Label>
                 <Input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="Tối thiểu 6 ký tự" />
               </div>
-              <div className="space-y-2">
-                <Label>Vai trò</Label>
-                <Select value={newRole} onValueChange={v => setNewRole(v as AppRole)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="admin">Quản trị viên</SelectItem>
-                    <SelectItem value="lanh_dao">Lãnh đạo</SelectItem>
-                    <SelectItem value="ke_toan">Kế toán</SelectItem>
-                    <SelectItem value="nguoi_lap">Người lập</SelectItem>
-                    <SelectItem value="phu_trach_dia_ban">Phụ trách địa bàn</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              {newRole === 'phu_trach_dia_ban' && (
+              <RoleSelector idPrefix="create-role" value={newRoles} onChange={setNewRoles} />
+              {newRoles.includes('phu_trach_dia_ban') && (
                 <div className="space-y-2">
                   <Label>Địa bàn phụ trách (chọn nhiều)</Label>
                   <div className="space-y-2 max-h-40 overflow-y-auto border rounded-md p-3">
@@ -429,12 +470,13 @@ export function AdminPanel() {
                         </Button>
                         {u.username !== 'admin' && (
                           <Button size="sm" variant="outline" onClick={() => {
-                            setRoleTarget({ user_id: u.user_id, full_name: u.full_name, currentRole: u.roles[0] || 'nguoi_lap' });
-                            setSelectedRole(u.roles[0] || 'nguoi_lap');
+                            setRoleTarget({ user_id: u.user_id, full_name: u.full_name });
+                            setSelectedRoles(u.roles.length > 0 ? [...u.roles] : ['nguoi_lap']);
+                            setSelectedRoleAreas(u.assigned_area ? u.assigned_area.split(',').map(a => a.trim()).filter(Boolean) : []);
                             setRoleDialogOpen(true);
                           }}>
                             <RefreshCw className="w-3 h-3 mr-1" />
-                            Đổi vai trò
+                            Phân quyền
                           </Button>
                         )}
                         {u.username !== 'admin' && (
@@ -516,29 +558,40 @@ export function AdminPanel() {
       <Dialog open={roleDialogOpen} onOpenChange={setRoleDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Đổi vai trò</DialogTitle>
+            <DialogTitle>Phân quyền</DialogTitle>
             <DialogDescription>
-              Thay đổi vai trò cho: <strong>{roleTarget?.full_name}</strong>
+              Chọn một hoặc nhiều vai trò cho: <strong>{roleTarget?.full_name}</strong>
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="space-y-2">
-              <Label>Vai trò mới</Label>
-              <Select value={selectedRole} onValueChange={v => setSelectedRole(v as AppRole)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="admin">Quản trị viên</SelectItem>
-                  <SelectItem value="lanh_dao">Lãnh đạo</SelectItem>
-                  <SelectItem value="ke_toan">Kế toán</SelectItem>
-                  <SelectItem value="nguoi_lap">Người lập</SelectItem>
-                  <SelectItem value="phu_trach_dia_ban">Phụ trách địa bàn</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <Button onClick={handleChangeRole} disabled={changingRole} className="w-full">
-              {changingRole ? 'Đang xử lý...' : 'Xác nhận đổi vai trò'}
+            <RoleSelector idPrefix="edit-role" value={selectedRoles} onChange={setSelectedRoles} />
+            {selectedRoles.includes('phu_trach_dia_ban') && (
+              <div className="space-y-2">
+                <Label>Địa bàn phụ trách (chọn nhiều)</Label>
+                <div className="space-y-2 max-h-40 overflow-y-auto border rounded-md p-3">
+                  {orgSettings.areaRepresentatives.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">Chưa có địa bàn nào. Vui lòng thêm địa bàn trong Cài đặt.</p>
+                  ) : (
+                    orgSettings.areaRepresentatives.map(area => (
+                      <div key={area.areaName} className="flex items-center space-x-2">
+                        <Checkbox
+                          id={`role-area-${area.areaName}`}
+                          checked={selectedRoleAreas.includes(area.areaName)}
+                          onCheckedChange={(checked) => {
+                            setSelectedRoleAreas(prev =>
+                              checked ? [...prev, area.areaName] : prev.filter(a => a !== area.areaName)
+                            );
+                          }}
+                        />
+                        <label htmlFor={`role-area-${area.areaName}`} className="text-sm cursor-pointer">{area.areaName}</label>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+            <Button onClick={handleChangeRole} disabled={changingRole || selectedRoles.length === 0} className="w-full">
+              {changingRole ? 'Đang xử lý...' : 'Lưu vai trò'}
             </Button>
           </div>
         </DialogContent>

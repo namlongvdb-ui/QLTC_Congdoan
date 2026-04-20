@@ -10,7 +10,12 @@ export function PrintDetailLedger({ refreshKey }: { refreshKey?: number }) {
   const { settings } = useOrgSettings();
   const { transactions } = useTransactions(undefined, undefined, refreshKey);
 
-  const rows = useMemo(() => transactions.sort((a, b) => a.date.localeCompare(b.date)), [transactions]);
+  const rows = useMemo(
+    () => transactions
+      .filter(tx => tx.type === 'thu' || tx.type === 'chi')
+      .sort((a, b) => a.date.localeCompare(b.date)),
+    [transactions]
+  );
 
   const cellStyle: React.CSSProperties = { border: '1px solid #000', padding: '4px 6px', fontSize: '11px', verticalAlign: 'middle' };
   const headerCellStyle: React.CSSProperties = { ...cellStyle, fontWeight: 'bold', textAlign: 'center', background: '#f5f5f5', padding: '5px 6px' };

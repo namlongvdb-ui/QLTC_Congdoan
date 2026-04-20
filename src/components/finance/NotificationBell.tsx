@@ -5,7 +5,6 @@ import { useAuth } from '@/hooks/useAuth';
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { getVoucherLabel } from '@/lib/notification-utils';
 import { format } from 'date-fns';
 
@@ -130,7 +129,15 @@ export function NotificationBell({ onNavigate }: NotificationBellProps) {
             </Button>
           )}
         </div>
-        <ScrollArea className="h-[400px]">
+        <div
+          className="max-h-[400px] overflow-y-auto
+            [&::-webkit-scrollbar]:w-1.5
+            [&::-webkit-scrollbar-track]:bg-slate-100
+            [&::-webkit-scrollbar-thumb]:bg-slate-400
+            [&::-webkit-scrollbar-thumb]:rounded-full
+            [&::-webkit-scrollbar-thumb:hover]:bg-slate-500"
+          style={{ scrollbarWidth: 'thin', scrollbarColor: '#94a3b8 #f1f5f9' }}
+        >
           {notifications.length === 0 ? (
             <div className="p-6 text-center text-sm text-muted-foreground">Chưa có thông báo</div>
           ) : (
@@ -168,7 +175,7 @@ export function NotificationBell({ onNavigate }: NotificationBellProps) {
               );
             })
           )}
-        </ScrollArea>
+        </div>
       </PopoverContent>
     </Popover>
   );

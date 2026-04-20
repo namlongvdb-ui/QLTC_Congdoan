@@ -1,5 +1,14 @@
 import { notificationsApi, rolesApi, profilesApi, voucherSignaturesApi, pendingVouchersApi, digitalSignaturesApi } from '@/lib/api-client';
 
+/** So khớp chuỗi địa bàn / tên tổ, bỏ qua hoa thường và dấu */
+function normalizeForMatch(value: string): string {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 // Get user IDs by role
 export async function getUserIdsByRole(role: string): Promise<string[]> {
   const { data } = await rolesApi.getAll();
@@ -12,11 +21,16 @@ export async function getAreaRepsByArea(areaName: string): Promise<string[]> {
   if (areaRepIds.length === 0) return [];
 
   const { data: profiles } = await profilesApi.getAll();
+  const haystack = normalizeForMatch(areaName);
 
   const filtered = (profiles || []).filter((p: any) => {
     if (!p.assigned_area || !areaRepIds.includes(p.user_id)) return false;
     const areas = p.assigned_area.split(',').map((a: string) => a.trim());
-    return areas.some((area: string) => areaName.includes(area));
+    return areas.some((area: string) => {
+      const needle = normalizeForMatch(area);
+      if (!needle || !haystack) return false;
+      return haystack.includes(needle) || needle.includes(haystack);
+    });
   });
 
   return filtered.map((p: any) => p.user_id);
@@ -97,8 +111,8 @@ export async function notifyCreatorToprint(
   await notificationsApi.create({
     userId: creatorId,
     type: 'ready_to_print',
-    title: 'Chứng từ đã được duyệt hoàn tất',
-    message: `Lãnh đạo ${signerName} đã ký duyệt ${voucherLabel} số ${voucherId}. Bạn có thể in chứng từ.`,
+    title: 'Chứng từ đã hoàn thành ký duyệt',
+    message: `Lãnh đạo ${signerName} đã ký ${voucherLabel} số ${voucherId}. Chứng từ đã hoàn thành quy trình duyệt — bạn có thể in.`,
     relatedVoucherId: voucherId,
     relatedVoucherType: voucherType,
   });
@@ -143,7 +157,7 @@ export async function getSigningStep(
   voucherId: string,
   voucherType: string
 ): Promise<'pending' | 'first_signed' | 'fully_signed'> {
-  const { data: sigs } = await voucherSignaturesApi.get(voucherId);
+  const { data: sigs } = await voucherSignaturesApi.get(voucherId, voucherType);
 
   if (!sigs || sigs.length === 0) return 'pending';
 

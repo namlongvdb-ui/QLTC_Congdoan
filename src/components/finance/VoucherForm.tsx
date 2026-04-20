@@ -13,7 +13,7 @@ import { PrintVoucher } from './PrintVoucher';
 import { VoucherList } from './VoucherList';
 import { voucherSignaturesApi, profilesApi, rolesApi } from '@/lib/api-client';
 import { useAuth } from '@/hooks/useAuth';
-import { submitVoucherForSigning, notifySigners, getVoucherLabel } from '@/lib/notification-utils';
+import { submitVoucherForSigningWithNotify } from '@/lib/signing-flow';
 import { useOrgSettings, useTransactions } from '@/hooks/useFinanceData';
 
 function DepartmentCombobox({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: string[] }) {
@@ -146,8 +146,17 @@ export function VoucherForm({ type, onSaved, refreshKey }: VoucherFormProps) {
       };
       await addTransaction(txData as any);
       if (user) {
-        submitVoucherForSigning(form.voucherNo, type, txData, user.id);
-        notifySigners(form.voucherNo, type, getVoucherLabel(type), profile?.full_name || 'Kế toán');
+        try {
+          await submitVoucherForSigningWithNotify({
+            voucherId: form.voucherNo,
+            voucherType: type,
+            voucherData: txData,
+            createdBy: user.id,
+            creatorName: profile?.full_name || 'Người lập',
+          });
+        } catch {
+          // Helper already toasts error; avoid duplicate toasts here.
+        }
       }
       toast.success(`${title} ${form.voucherNo} đã được lưu`);
     }

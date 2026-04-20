@@ -9,13 +9,21 @@ import { Calendar } from '@/components/ui/calendar';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { pendingVouchersApi, voucherSignaturesApi, profilesApi } from '@/lib/api-client';
+import { pendingVouchersApi, profilesApi } from '@/lib/api-client';
 import { useAuth } from '@/hooks/useAuth';
-import { signData, hashData, getPrivateKey, getServerPrivateKey } from '@/lib/crypto-utils';
-import { getVoucherLabel, notifyLeaderAfterFirstSign, notifyCreatorToprint, getSigningStep } from '@/lib/notification-utils';
+import { getVoucherLabel, getSigningStep } from '@/lib/notification-utils';
+import { signVoucherWith3StepNotify } from '@/lib/signing-flow';
 import { toast } from 'sonner';
 import { PenTool, CheckCircle2, ClipboardList, Loader2, CalendarIcon, X } from 'lucide-react';
 import { format, isWithinInterval, startOfDay, endOfDay } from 'date-fns';
+
+function normalizeForMatch(value: string): string {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
 
 interface PendingVoucher {
   id: string;
@@ -73,7 +81,11 @@ export function PendingVouchers() {
           const voucherUnionGroup = (v.voucher_data as any)?.department || (v.voucher_data as any)?.unionGroupName || '';
           if (userAssignedArea && voucherUnionGroup) {
             const userAreas = userAssignedArea.split(',').map(a => a.trim());
-            const matched = userAreas.some(area => voucherUnionGroup.includes(area));
+            const gnorm = normalizeForMatch(voucherUnionGroup);
+            const matched = userAreas.some(area => {
+              const an = normalizeForMatch(area);
+              return an && gnorm && (gnorm.includes(an) || an.includes(gnorm));
+            });
             if (!matched) continue;
           }
         } else {
@@ -101,7 +113,7 @@ export function PendingVouchers() {
 
     setVouchers(filteredVouchers);
     setLoading(false);
-  }, [user, isLeader, isAccountant, isAreaRep]);
+  }, [user, profile?.assigned_area, isLeader, isAccountant, isAreaRep]);
 
   useEffect(() => { fetchPending(); }, [fetchPending]);
 
@@ -123,71 +135,33 @@ export function PendingVouchers() {
     setSigning(true);
 
     try {
-      let privateKey = getPrivateKey(user.id);
-      if (!privateKey) {
-        privateKey = await getServerPrivateKey(user.id, password);
-      }
-      if (!privateKey) {
-        toast.error('Không thể giải mã khóa bí mật. Kiểm tra lại mật khẩu ký.');
+      const signerName = profile?.full_name || 'Người ký';
+      const stepBeforeSign = selectedVoucher.signing_step;
+      // Use shared signing flow to guarantee the 3-step notification chain
+      const res = await signVoucherWith3StepNotify({
+        voucherId: selectedVoucher.voucher_id,
+        voucherType: selectedVoucher.voucher_type as any,
+        voucherData: selectedVoucher.voucher_data,
+        signerId: user.id,
+        signerName,
+        signPassword: password,
+        stepBeforeSign: stepBeforeSign as any,
+        pendingVoucherId: selectedVoucher.id,
+        creatorId: selectedVoucher.created_by,
+      });
+
+      if (!res.ok) {
+        // Shared flow already shows proper toast; keep state clean.
         setSigning(false);
         return;
-      }
-
-      const dataStr = JSON.stringify({
-        voucherNo: selectedVoucher.voucher_data.voucherNo || selectedVoucher.voucher_id,
-        date: selectedVoucher.voucher_data.date,
-        amount: selectedVoucher.voucher_data.amount,
-        description: selectedVoucher.voucher_data.description,
-        personName: selectedVoucher.voucher_data.personName,
-        type: selectedVoucher.voucher_type,
-      });
-
-      const dataHash = await hashData(dataStr);
-      const signature = await signData(privateKey, dataStr);
-
-      const { error } = await voucherSignaturesApi.create({
-        voucherId: selectedVoucher.voucher_id,
-        voucherType: selectedVoucher.voucher_type,
-        signature,
-        dataHash: dataHash,
-      });
-
-      if (error) throw new Error(error.message);
-
-      const signerName = profile?.full_name || 'Người ký';
-      const voucherLabel = getVoucherLabel(selectedVoucher.voucher_type);
-
-      if (isLeader && selectedVoucher.signing_step === 'first_signed') {
-        // Lãnh đạo ký xong (bước 2) → hoàn tất, thông báo người lập in chứng từ
-        await pendingVouchersApi.update(selectedVoucher.id, { status: 'signed', signed_at: new Date().toISOString() });
-
-        await notifyCreatorToprint(
-          selectedVoucher.created_by,
-          selectedVoucher.voucher_id,
-          selectedVoucher.voucher_type,
-          voucherLabel,
-          signerName
-        );
-        toast.success('Đã ký duyệt hoàn tất. Người lập đã được thông báo để in chứng từ.');
-      } else {
-        // Kế toán / phụ trách ký xong (bước 1) → chuyển sang partially_signed, thông báo lãnh đạo
-        await pendingVouchersApi.update(selectedVoucher.id, { status: 'partially_signed' });
-
-        await notifyLeaderAfterFirstSign(
-          selectedVoucher.voucher_id,
-          selectedVoucher.voucher_type,
-          voucherLabel,
-          signerName
-        );
-        toast.success('Đã ký duyệt. Lãnh đạo đã được thông báo để ký tiếp.');
       }
 
       setSignDialogOpen(false);
       setPassword('');
       setSelectedVoucher(null);
       fetchPending();
-    } catch (err: any) {
-      toast.error('Lỗi khi ký: ' + (err.message || 'Unknown'));
+    } catch {
+      // Shared flow already toasts; avoid duplicates.
     }
     setSigning(false);
   };

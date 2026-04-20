@@ -15,7 +15,9 @@ const typeLabels: Record<string, string> = {
 
 export function exportCashBookExcel() {
   const settings = getOrgSettings();
-  const txs = getTransactions().sort((a, b) => a.date.localeCompare(b.date));
+  const txs = getTransactions()
+    .filter(tx => tx.type === 'thu' || tx.type === 'chi')
+    .sort((a, b) => a.date.localeCompare(b.date));
   const opening = getOpeningBalance();
   let balance = opening;
 
@@ -48,7 +50,9 @@ export function exportCashBookExcel() {
 
 export function exportDetailLedgerExcel() {
   const settings = getOrgSettings();
-  const txs = getTransactions().sort((a, b) => a.date.localeCompare(b.date));
+  const txs = getTransactions()
+    .filter(tx => tx.type === 'thu' || tx.type === 'chi')
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   const rows: (string | number)[][] = [
     [settings.orgName + ' - ' + settings.orgSubName],

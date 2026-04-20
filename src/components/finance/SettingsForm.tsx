@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -92,14 +92,10 @@ export function SettingsForm({ onSaved }: SettingsFormProps) {
   const { settings, saveSettings } = useOrgSettings();
   const [form, setForm] = useState<OrgSettings>(settings);
 
-  // Sync form when settings load from API
-  useState(() => { setForm(settings); });
-  // Update form when settings change (after async load)
-  const [initialized, setInitialized] = useState(false);
-  if (!initialized && settings.orgName) {
+  // Sync form whenever settings are refreshed from API.
+  useEffect(() => {
     setForm(settings);
-    setInitialized(true);
-  }
+  }, [settings]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

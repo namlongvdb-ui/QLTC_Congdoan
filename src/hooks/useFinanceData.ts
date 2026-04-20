@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Transaction, OrgSettings, YearData } from '@/types/finance';
 import { transactionsApi, orgSettingsApi, yearDataApi } from '@/lib/api-client';
+import { saveOrgSettings } from '@/lib/finance-store';
 import { toast } from 'sonner';
 
 const defaultSettings: OrgSettings = {
@@ -16,30 +17,91 @@ const defaultSettings: OrgSettings = {
   openingBalance: 0,
 };
 
+function getActiveYearFromStorage(): number {
+  const stored = localStorage.getItem('union-finance-active-year');
+  if (!stored) return new Date().getFullYear();
+  try {
+    const parsed = JSON.parse(stored);
+    const asNumber = Number(parsed);
+    return Number.isFinite(asNumber) ? asNumber : new Date().getFullYear();
+  } catch {
+    const asNumber = Number(stored);
+    return Number.isFinite(asNumber) ? asNumber : new Date().getFullYear();
+  }
+}
+
+function getOpeningBalanceFallbackFromLocalSettings(): number {
+  const raw = localStorage.getItem('union-finance-settings');
+  if (!raw) return 0;
+  try {
+    const parsed = JSON.parse(raw);
+    return Number(parsed?.openingBalance || 0);
+  } catch {
+    return 0;
+  }
+}
+
 // ============ ORG SETTINGS ============
 export function useOrgSettings() {
   const [settings, setSettings] = useState<OrgSettings>(defaultSettings);
   const [loading, setLoading] = useState(true);
 
+  const normalizeSettings = useCallback((raw: any): OrgSettings => {
+    const unionGroupsRaw = Array.isArray(raw?.unionGroups) ? raw.unionGroups : [];
+    const areaRepresentativesRaw = Array.isArray(raw?.areaRepresentatives) ? raw.areaRepresentatives : [];
+
+    return {
+      ...defaultSettings,
+      ...raw,
+      openingBalance: Number(raw?.openingBalance ?? defaultSettings.openingBalance) || 0,
+      unionGroups: unionGroupsRaw
+        .map((g: any) => ({
+          name: String(g?.name || '').trim(),
+          leaderName: String(g?.leaderName || g?.unionLeaderName || '').trim(),
+        }))
+        .filter((g: OrgSettings['unionGroups'][number]) => g.name),
+      areaRepresentatives: areaRepresentativesRaw
+        .map((r: any) => ({
+          areaName: String(r?.areaName || '').trim(),
+          officerName: String(r?.officerName || '').trim(),
+        }))
+        .filter((r: OrgSettings['areaRepresentatives'][number]) => r.areaName),
+    };
+  }, []);
+
   const fetchSettings = useCallback(async () => {
     const { data, error } = await orgSettingsApi.get();
     if (data && !error) {
-      setSettings({ ...defaultSettings, ...data });
+      const normalized = normalizeSettings(data);
+      setSettings(normalized);
+      // Keep local fallback store in sync for print/export components.
+      saveOrgSettings(normalized);
     }
     setLoading(false);
-  }, []);
+  }, [normalizeSettings]);
 
   useEffect(() => { fetchSettings(); }, [fetchSettings]);
 
   const saveSettings = useCallback(async (newSettings: OrgSettings) => {
-    const { error } = await orgSettingsApi.save(newSettings);
+    const normalized = normalizeSettings(newSettings);
+    const { error } = await orgSettingsApi.save(normalized);
     if (error) {
       toast.error('Lỗi lưu cài đặt: ' + error.message);
       return false;
     }
-    setSettings(newSettings);
+
+    // Keep year_data in sync so CashBook/DetailLedger use the same opening balance.
+    const activeYear = getActiveYearFromStorage();
+    const { data: yearDataRows } = await yearDataApi.getAll();
+    const activeYearData = (yearDataRows || []).find(y => y.year === activeYear);
+    if (!activeYearData || !activeYearData.isClosed) {
+      await yearDataApi.create(activeYear, normalized.openingBalance);
+    }
+
+    setSettings(normalized);
+    saveOrgSettings(normalized);
     return true;
-  }, []);
+  }, [normalizeSettings]);
 
   return { settings, loading, saveSettings, refetch: fetchSettings };
 }
@@ -114,8 +176,7 @@ export function useYearData(refreshKey?: number) {
       setYearDataList(data);
     }
     // Active year from localStorage (lightweight, no API needed)
-    const stored = localStorage.getItem('union-finance-active-year');
-    if (stored) setActiveYearState(parseInt(stored, 10));
+    setActiveYearState(getActiveYearFromStorage());
     setLoading(false);
   }, []);
 
@@ -143,7 +204,8 @@ export function useYearData(refreshKey?: number) {
 
   const getOpeningBalanceForYear = useCallback((year: number) => {
     const yd = yearDataList.find(y => y.year === year);
-    return yd?.openingBalance ?? 0;
+    if (yd) return Number(yd.openingBalance) || 0;
+    return getOpeningBalanceFallbackFromLocalSettings();
   }, [yearDataList]);
 
   const availableYears = yearDataList.map(y => y.year).sort((a, b) => b - a);

@@ -12,7 +12,7 @@ import { toast } from 'sonner';
 import { PrintPaymentRequest } from './PrintPaymentRequest';
 import { TransactionList } from './TransactionList';
 import { useAuth } from '@/hooks/useAuth';
-import { submitVoucherForSigning, notifySigners, getVoucherLabel } from '@/lib/notification-utils';
+import { submitVoucherForSigningWithNotify } from '@/lib/signing-flow';
 import { useOrgSettings, useTransactions } from '@/hooks/useFinanceData';
 
 interface PaymentRequestFormProps {
@@ -108,8 +108,17 @@ export function PaymentRequestForm({ onSaved, refreshKey }: PaymentRequestFormPr
       };
       await addTransaction(txData as any);
       if (user) {
-        submitVoucherForSigning(form.voucherNo, 'de-nghi', txData, user.id);
-        notifySigners(form.voucherNo, 'de-nghi', getVoucherLabel('de-nghi'), profile?.full_name || 'Kế toán');
+        try {
+          await submitVoucherForSigningWithNotify({
+            voucherId: form.voucherNo,
+            voucherType: 'de-nghi',
+            voucherData: txData,
+            createdBy: user.id,
+            creatorName: profile?.full_name || 'Người lập',
+          });
+        } catch {
+          // Helper already toasts error; avoid duplicate toasts here.
+        }
       }
       toast.success(`Đề nghị thanh toán ${form.voucherNo} đã được lưu`);
     }

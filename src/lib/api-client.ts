@@ -38,13 +38,44 @@ async function request<T = any>(
       headers,
     });
 
-    const json = await response.json();
+    const contentType = response.headers.get('content-type') || '';
+    const isJson = contentType.includes('application/json');
+    const payload = isJson ? await response.json() : await response.text();
 
     if (!response.ok) {
-      return { data: null, error: { message: json.error || 'Lỗi server', code: json.code, status: response.status } };
+      if (isJson) {
+        return {
+          data: null,
+          error: {
+            message: payload.error || 'Lỗi server',
+            code: payload.code,
+            status: response.status,
+          },
+        };
+      }
+
+      return {
+        data: null,
+        error: {
+          message: `Server trả về dữ liệu không hợp lệ (${response.status})`,
+          status: response.status,
+          details: String(payload).slice(0, 200),
+        },
+      };
     }
 
-    return { data: json, error: null };
+    if (!isJson) {
+      return {
+        data: null,
+        error: {
+          message: 'Phản hồi từ server không phải JSON hợp lệ',
+          status: response.status,
+          details: String(payload).slice(0, 200),
+        },
+      };
+    }
+
+    return { data: payload, error: null };
   } catch (err: any) {
     return { data: null, error: { message: err.message || 'Không thể kết nối tới server' } };
   }
@@ -117,10 +148,27 @@ export const adminApi = {
   async getUsers() {
     return request<any[]>('/api/admin/users');
   },
-  async createUser(data: { username: string; password: string; fullName: string; role?: string; assignedArea?: string }) {
+  async createUser(data: {
+    username: string;
+    password: string;
+    fullName: string;
+    /** Một vai trò (tương thích cũ) */
+    role?: string;
+    /** Nhiều vai trò; nếu có thì ưu tiên hơn `role` */
+    roles?: string[];
+    assignedArea?: string;
+  }) {
     return request('/api/admin/create-user', { method: 'POST', body: JSON.stringify(data) });
   },
-  async manageUser(data: { userId: string; action: string; fullName?: string; role?: string; assignedArea?: string; isActive?: boolean }) {
+  async manageUser(data: {
+    userId: string;
+    action: string;
+    fullName?: string;
+    role?: string;
+    roles?: string[];
+    assignedArea?: string;
+    isActive?: boolean;
+  }) {
     return request('/api/admin/manage-user', { method: 'POST', body: JSON.stringify(data) });
   },
   async resetPassword(userId: string, newPassword: string) {

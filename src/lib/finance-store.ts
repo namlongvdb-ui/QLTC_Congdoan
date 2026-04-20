@@ -28,7 +28,16 @@ const defaultSettings: OrgSettings = {
 
 export function getActiveYear(): number {
   const stored = localStorage.getItem(ACTIVE_YEAR_KEY);
-  if (stored) return parseInt(stored, 10);
+  if (stored) {
+    try {
+      const parsed = JSON.parse(stored);
+      const asNumber = Number(parsed);
+      if (Number.isFinite(asNumber)) return asNumber;
+    } catch {
+      const asNumber = Number(stored);
+      if (Number.isFinite(asNumber)) return asNumber;
+    }
+  }
   return new Date().getFullYear();
 }
 
